@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tape House reel maker</title>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#12161c;--fg:#e8e4da;--dim:#8d96a3;--s:#f0a23c;--line:#2b333f}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;max-width:480px;margin:auto;padding:16px}
+h1{font:600 22px Georgia,serif}
+label{display:block;margin:14px 0 4px;color:var(--dim)}
+input,select,textarea,button{font:inherit;color:var(--fg);background:#1b222c;border:1px solid var(--line);border-radius:4px;padding:9px;box-sizing:border-box;max-width:100%}
+select,textarea,input[type=range],input[type=file]{width:100%}
+button{margin:6px 4px 0 0;cursor:pointer}#go{background:var(--s);color:#12161c;width:100%;font-weight:700}
+canvas{display:block;width:100%;border:1px solid var(--line)}#view{margin-top:12px;aspect-ratio:9/16;touch-action:none}
+#wave{height:56px;touch-action:none}
+</style></head><body>
+<h1>Tape House reel maker</h1>
+<label>Gaana (MP3/WAV)</label><input type="file" id="song" accept="audio/*">
+<canvas id="wave" width="900" height="112"></canvas>
+<label>Lambai: <span id="lv">16</span>s (waveform par tap karke start chuno)</label><input type="range" id="len" min="5" max="60" value="16">
+<canvas id="bt" width="900" height="80"></canvas><small>Upar beat strip: tap se beat jodo ya hatao. Orange line drop hai.</small><label>Photos ya clips (ek ya zyada, order wahi rahega)</label><input type="file" id="media" accept="image/*,video/*" multiple>
+<label>Style</label><select id="style"><option value="blocks">Block Lights</option><option value="fog">Fog Writing</option><option value="puddle">Puddle World</option><option value="follow">Lights Follow Him</option><option value="drive">Passenger 3AM</option></select>
+<p id="help"></p><button id="auto">Lights auto chuno</button><button id="d3">3D camera move</button><button id="clear">Marks hatao</button>
+<label>Beat sensitivity</label><input type="range" id="sens" min="1.1" max="2.2" step="0.05" value="1.45">
+<label>Drop kab (clip ke andar, seconds)</label><input type="range" id="drop" min="0" max="17" step="0.1" value="6">
+<label>Lyrics (har line alag, optional)</label><textarea id="lyr" rows="4"></textarea>
+<label>Vocal stem (optional, sirf sync ke liye, poore gaane jitna lamba)</label><input type="file" id="stem" accept="audio/*"><button id="sync">Lyrics auto sync</button><div id="rows"></div><button id="tap">Lyrics tap-sync karo</button>
+<canvas id="view" width="1080" height="1920"></canvas>
+<label><input type="checkbox" id="black" checked> Drop blackout</label><label><input type="checkbox" id="loop" checked> Seamless loop</label><label>Hook</label><select id="hook"><option value="A">A: seedha</option><option value="B">B: close se bahar</option><option value="C">C: andhere se roshni</option></select><button id="play">Preview</button><button id="stop">Roko</button>
+<button id="go">MP4 banao</button><button id="go3">Teeno hook banao</button><p id="msg" role="status"></p><div id="out"></div>
+<script>
+const $=id=>document.getElementById(id),W=1080,H=1920,FPS=30;
+const view=$('view'),X=view.getContext('2d');
+const mk=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
+const tmp=mk(W,H),T=tmp.getContext('2d'),grain=mk(270,480);
+{const g=grain.getContext('2d'),d=g.createImageData(270,480);for(let i=0;i<d.data.length;i+=4){d.data[i]=d.data[i+1]=d.data[i+2]=Math.random()*255;d.data[i+3]=255}g.putImageData(d,0,0)}
+let buf,start=0,beats=[],media=[],boxes=[],spots=[],times=[],ac,src,raf,busy=false;
+const msg=t=>$('msg').textContent=t,len=()=>+$('len').value;
+const help={blocks:'Auto chuno, ya building par box drag karo. Window par tap: jodo/hatao.',follow:'Preview par lights ki jagah tap karo, paas wali se door wali.',fog:'Lyrics dhundh mein likhe dikhenge.',puddle:'Pehli media drop se pehle, doosri drop ke baad.',drive:'4–6 driving clips do. Beat par cut hoga.'};
+function ui(){$('help').textContent=help[$('style').value];$('lv').textContent=len();$('drop').max=len();draw(0)}
+
+$('song').onchange=async e=>{if(!e.target.files[0])return;try{ac=ac||new AudioContext();buf=await ac.decodeAudioData(await e.target.files[0].arrayBuffer());times=[];autoStart();analyse()}catch{msg('Ye audio file nahi khul payi. WAV ya MP3 try karo.')}};
+function autoStart(){const d=buf.getChannelData(0),r=buf.sampleRate,p=[];for(let s=0;s<buf.duration;s++){let e=0;for(let i=s*r;i<Math.min(d.length,(s+1)*r);i+=50)e+=d[i]*d[i];p.push(e)}
+let best=0,m=-1;for(let s=0;s+len()<=p.length;s++){const v=p.slice(s,s+len()).reduce((a,b)=>a+b,0);if(v>m){m=v;best=s}}start=best}
+async function analyse(){if(!buf)return;const n=Math.min(len(),buf.duration-start),o=new OfflineAudioContext(1,Math.ceil(n*44100),44100),s=o.createBufferSource(),f=o.createBiquadFilter();
+s.buffer=buf;f.frequency.value=150;s.connect(f).connect(o.destination);s.start(0,start);
+const d=(await o.startRendering()).getChannelData(0),h=1470,e=[];for(let i=0;i<d.length;i+=h){let v=0;for(let j=i;j<i+h&&j<d.length;j++)v+=d[j]*d[j];e.push(Math.sqrt(v/h))}
+beats=[];let last=-1;e.forEach((v,i)=>{const a=e.slice(Math.max(0,i-30),i+1),av=a.reduce((x,y)=>x+y)/a.length;if(v>av*$('sens').value&&v>(e[i-1]||0)&&i/30-last>.28){last=i/30;beats.push(last)}});
+wave();strip();rows();msg(beats.length+' beats mile.');draw(0)}
+function wave(){const c=$('wave').getContext('2d'),d=buf.getChannelData(0),st=Math.floor(d.length/900);c.clearRect(0,0,900,112);
+for(let x=0;x<900;x++){let m=0;for(let i=x*st;i<(x+1)*st;i+=20)m=Math.max(m,Math.abs(d[i]));const t=x/900*buf.duration;c.fillStyle=t>=start&&t<start+len()?'#f0a23c':'#4a5563';c.fillRect(x,56-m*54,1,m*108+1)}}
+$('wave').onpointerdown=e=>{if(!buf)return;const r=e.target.getBoundingClientRect();start=Math.max(0,Math.min(buf.duration-len(),(e.clientX-r.left)/r.width*buf.duration));times=[];analyse()};
+$('len').oninput=()=>{if(buf)start=Math.max(0,Math.min(start,buf.duration-len()));times=[];ui();analyse()};$('sens').onchange=analyse;$('style').onchange=ui;$('drop').oninput=()=>{strip();draw(+$('drop').value)};
+$('clear').onclick=()=>{boxes=[];spots=[];draw(0)};
+
+$('media').onchange=async e=>{try{media=await Promise.all([...e.target.files].map(f=>new Promise((ok,no)=>{const v=f.type.startsWith('video'),el=document.createElement(v?'video':'img');el.onerror=no;if(v){el.muted=el.playsInline=true;el.preload='auto';el.onloadeddata=()=>ok(el)}else el.onload=()=>ok(el);el.src=URL.createObjectURL(f)})));draw(0)}catch{msg('Koi photo/clip nahi khuli. JPG ya H.264 MP4 use karo.')}};
+
+let down;const pos=e=>{const r=view.getBoundingClientRect();return[(e.clientX-r.left)/r.width*W,(e.clientY-r.top)/r.height*H]};
+view.onpointerdown=e=>down=pos(e);
+view.onpointerup=e=>{if(!down)return;const p=pos(e),s=$('style').value;const tapd=Math.abs(p[0]-down[0])<=40,k=spots.findIndex(q=>Math.hypot(q[0]-p[0],q[1]-p[1])<60);if(tapd&&(s=='follow'||s=='blocks')){k<0?spots.push(p):spots.splice(k,1)}if(s=='blocks'&&!tapd)boxes.push([Math.min(p[0],down[0]),Math.min(p[1],down[1]),Math.abs(p[0]-down[0]),Math.abs(p[1]-down[1])]);down=null;draw(0)};
+
+function cover(c,el,zoom=1,dy=0){const w=el.videoWidth||el.naturalWidth||el.width,h=el.videoHeight||el.naturalHeight||el.height,k=Math.max(W/w,H/h)*zoom;c.drawImage(el,(W-w*k)/2,(H-h*k)/2+dy,w*k,h*k)}
+const rnd=n=>{const x=Math.sin(n*127.1)*43758.5;return x-Math.floor(x)};
+function line(t){const l=$('lyr').value.split('\n').filter(s=>s.trim());if(!l.length)return null;const at=l.map((_,i)=>times[i]??i*len()/l.length);let i=-1;at.forEach((a,k)=>{if(t>=a)i=k});return i<0?null:{text:l[i],age:t-at[i]}}
+function words(c,t,y,size){c.font=`italic ${size}px Georgia,serif`;c.textAlign='center';let row='';const rows=[];for(const w of t.split(' ')){if(row&&c.measureText(row+' '+w).width>860){rows.push(row);row=w}else row=row?row+' '+w:w}rows.push(row);rows.forEach((r,i)=>c.fillText(r,W/2,y+i*size*1.2,920))}
+
+function scene(t){const s=$('style').value,hit=beats.filter(b=>b<=t),n=hit.length,p=n?Math.exp(-(t-hit[n-1])*7):0,dr=+$('drop').value,after=t>=dr,ly=line(t);
+X.fillStyle='#05070a';X.fillRect(0,0,W,H);
+if(!media.length){X.fillStyle='#8d96a3';words(X,'Photo ya clip chuno',900,60);return}
+let i=0;if(s=='drive')i=Math.floor(n/(after?1:3))%media.length;else if(after&&media.length>1)i=1;
+const m=depth(media[i],t),z=1+t*.004;
+if(s=='blocks'){cover(X,m,z);X.fillStyle='rgba(3,6,14,.72)';X.fillRect(0,0,W,H);
+ boxes.forEach((b,k)=>{const cw=b[2]/6,ch=b[3]/10;for(let j=0;j<60;j++){const on=after?rnd(j+k*99)<.75:rnd(j+n*61+k)<.08+p*.18;if(!on)continue;X.fillStyle=`rgba(255,${170+rnd(j)*50|0},90,${after?.45+p*.35:.3+p*.5})`;X.shadowColor='#f0a23c';X.shadowBlur=18;X.fillRect(b[0]+(j%6)*cw+cw*.25,b[1]+(j/6|0)*ch+ch*.25,cw*.5,ch*.45)}});spots.forEach((q,j)=>{if(!(after?rnd(j)<.8:rnd(j+n*61)<.15+p*.2))return;X.fillStyle=`rgba(255,185,90,${.35+p*.45})`;X.shadowColor='#f0a23c';X.shadowBlur=22;X.fillRect(q[0]-13,q[1]-17,26,34)});X.shadowBlur=0}
+else if(s=='follow'){cover(X,m,z+(after?.05:0));T.clearRect(0,0,W,H);T.fillStyle=`rgba(1,3,8,${after?.82:.9})`;T.fillRect(0,0,W,H);T.globalCompositeOperation='destination-out';
+ const L=spots.length?spots:[[540,1500],[540,1200],[540,950],[540,780],[540,650]];const lit=after?0:Math.min(L.length,n+1);
+ L.slice(0,lit).forEach((q,k)=>{const r=420*(1-k*.1)+(k==lit-1?p*120:0),g=T.createRadialGradient(q[0],q[1],0,q[0],q[1],Math.max(120,r));g.addColorStop(0,'#000');g.addColorStop(1,'transparent');T.fillStyle=g;T.fillRect(0,0,W,H)});T.globalCompositeOperation='source-over';X.drawImage(tmp,0,0);
+ if(after){X.globalCompositeOperation='screen';X.fillStyle=`rgba(240,162,60,${p*.18})`;X.fillRect(0,0,W,H);X.globalCompositeOperation='source-over'}}
+else if(s=='fog'){X.filter='blur(22px) brightness(.8)';cover(X,m,1.08);X.filter='none';X.fillStyle='rgba(150,165,180,.2)';X.fillRect(0,0,W,H);
+ if(ly){T.clearRect(0,0,W,H);T.fillStyle='#fff';words(T,ly.text,820,86);T.globalCompositeOperation='source-in';cover(T,m,1.08);T.fillStyle='rgba(255,255,255,.45)';T.fillRect(0,0,W,H);T.globalCompositeOperation='source-over';
+ X.save();X.beginPath();X.rect(0,0,W*Math.min(1,.15+ly.age/.9),H);X.clip();X.drawImage(tmp,0,0);X.restore()}
+ for(let k=0;k<90;k++){X.fillStyle='rgba(220,230,240,.22)';X.beginPath();X.arc(rnd(k)*W,(rnd(k+7)*H+(k%9?0:t*60))%H,3+rnd(k+3)*7+p*2,0,7);X.fill()}}
+else if(s=='puddle'){T.clearRect(0,0,W,H);T.save();T.translate(0,H);T.scale(1,-1);cover(T,m,z);T.restore();
+ for(let y=0;y<H;y+=8){const dx=Math.sin(y*.035+t*4)*(4+p*34)*(y/H);X.drawImage(tmp,0,y,W,8,dx-40,y,W+80,8)}X.fillStyle='rgba(4,10,18,.3)';X.fillRect(0,0,W,H)}
+else{cover(X,m,1.03+p*.015,Math.sin(t*9)*3);const x=((t*.8)%1)*2200-600,g=X.createLinearGradient(x,0,x+500,0);g.addColorStop(0,'transparent');g.addColorStop(.5,`rgba(255,150,40,${.1+p*.14})`);g.addColorStop(1,'transparent');X.globalCompositeOperation='screen';X.fillStyle=g;X.fillRect(0,0,W,H);X.globalCompositeOperation='source-over'}
+if(ly&&s!='fog'){X.fillStyle='#f2eee4';X.shadowColor='#000';X.shadowBlur=14;words(X,ly.text,1330,54);X.shadowBlur=0}
+X.globalAlpha=.06;X.globalCompositeOperation='overlay';X.drawImage(grain,-rnd(t)*40,-rnd(t+1)*40,W+40,H+40);X.globalAlpha=1;X.globalCompositeOperation='source-over'}
+
+const first=mk(W,H);
+function draw(t){scene(t);const h=$('hook').value,dr=+$('drop').value,u=Math.min(1,t/1.3);
+if(h=='B'&&u<1){const k=1+.45*(1-u)**3;X.drawImage(view,(W-W*k)/2,(H-H*k)/2,W*k,H*k)}
+if(h=='C'&&u<1){X.fillStyle=`rgba(0,0,0,${.75*(1-u)})`;X.fillRect(0,0,W,H)}
+if($('black').checked&&t<dr&&t>=dr-.4){X.fillStyle='#000';X.fillRect(0,0,W,H)}
+const e=len()-.5;if($('loop').checked&&t>e){X.globalAlpha=Math.min(1,(t-e)/.47);X.drawImage(first,0,0);X.globalAlpha=1}}
+const snap=async()=>{for(const m of media)if(m.play)await seek(m,0);draw(0);first.getContext('2d').drawImage(view,0,0)};
+function strip(){if(!buf)return;const c=$('bt').getContext('2d'),d=buf.getChannelData(0),sr=buf.sampleRate;c.clearRect(0,0,900,80);c.fillStyle='#4a5563';
+for(let x=0;x<900;x++){const i=Math.floor((start+x/900*len())*sr);let m=0;for(let j=i;j<i+len()*sr/900;j+=25)m=Math.max(m,Math.abs(d[j]||0));c.fillRect(x,40-m*38,1,m*76+1)}
+c.fillStyle='#e8e4da';beats.forEach(b=>c.fillRect(b/len()*900-2,0,4,80));c.fillStyle='#f0a23c';c.fillRect($('drop').value/len()*900-3,0,6,80)}
+$('bt').onpointerdown=e=>{const r=e.target.getBoundingClientRect(),t=(e.clientX-r.left)/r.width*len(),k=beats.findIndex(b=>Math.abs(b-t)<len()/70);k<0?beats.push(t):beats.splice(k,1);beats.sort((a,b)=>a-b);strip();draw(t)};
+const lines=()=>$('lyr').value.split('\n').filter(s=>s.trim());
+function rows(){$('rows').replaceChildren(...lines().map((s,i)=>{const d=document.createElement('label'),n=document.createElement('input');n.type='number';n.step=.1;n.min=0;n.style.width='90px';times[i]??=+(i*len()/lines().length).toFixed(2);n.value=times[i];n.oninput=()=>{times[i]=+n.value;draw(times[i]+.9)};d.append(n,' '+s);return d}))}
+$('lyr').onchange=()=>{times=[];rows()};
+let T_,asr,dep;const lib=async()=>T_||(T_=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2'));
+const norm=w=>w.toLowerCase().replace(/[^a-z0-9]/g,'');
+$('sync').onclick=async()=>{if(!buf||!lines().length)return msg('Pehle gaana aur lyrics do.');$('sync').disabled=true;
+try{msg('Speech model aa raha hai (pehli baar der lagegi)...');asr=asr||await(await lib()).pipeline('automatic-speech-recognition','onnx-community/whisper-base_timestamped');
+const f=$('stem').files[0],b=f?await ac.decodeAudioData(await f.arrayBuffer()):buf,o=new OfflineAudioContext(1,Math.floor(len()*16000),16000),s=o.createBufferSource();s.buffer=b;s.connect(o.destination);s.start(0,start,len());
+msg('Gaana sun raha hai...');const out=await asr((await o.startRendering()).getChannelData(0),{return_timestamps:'word',chunk_length_s:30,stride_length_s:5,language:'english',task:'transcribe'});
+const a=lines().flatMap((l,i)=>l.split(/\s+/).map(w=>({w:norm(w),i}))),h=out.chunks.map(c=>({w:norm(c.text),t:c.timestamp[0]}));
+const D=Array.from({length:a.length+1},()=>new Array(h.length+1).fill(0));
+for(let i=a.length-1;i>=0;i--)for(let j=h.length-1;j>=0;j--)D[i][j]=a[i].w==h[j].w?D[i+1][j+1]+1:Math.max(D[i+1][j],D[i][j+1]);
+const at=[];for(let i=0,j=0;i<a.length&&j<h.length;){if(a[i].w==h[j].w){at[a[i].i]??=h[j].t;i++;j++}else D[i+1][j]>=D[i][j+1]?i++:j++}
+const N=lines().length,got=at.filter(x=>x!=null).length;
+times=Array.from({length:N},(_,i)=>{if(at[i]!=null)return +at[i].toFixed(2);let l=i-1,r=i+1;while(l>=0&&at[l]==null)l--;while(r<N&&at[r]==null)r++;const x=l<0?0:at[l],y=r<N?at[r]:len();return +(x+(y-x)*(i-l)/(r-l)).toFixed(2)});
+rows();msg(got+'/'+N+' lines pakdi gayi. Baaki andaaze se hain, neeche seconds check karo.')}catch(e){msg('Auto sync nahi hua: '+e.message+'. Tap-sync use karo.')}$('sync').disabled=false};
+const deps=new Map();let GL;
+function gl3(){const c=mk(W,H),g=c.getContext('webgl',{preserveDrawingBuffer:true}),pr=g.createProgram();
+for(const[k,s]of[[g.VERTEX_SHADER,'attribute vec2 a;varying vec2 v;void main(){v=vec2(a.x+1.,1.-a.y)/2.;gl_Position=vec4(a,0,1);}'],[g.FRAGMENT_SHADER,'precision mediump float;varying vec2 v;uniform sampler2D i,d;uniform vec2 c,m;void main(){vec2 u=(v-.5)*c*.94+.5;float z=texture2D(d,u).r-.5;gl_FragColor=texture2D(i,u+m*z);}']]){const h=g.createShader(k);g.shaderSource(h,s);g.compileShader(h);g.attachShader(pr,h)}
+g.linkProgram(pr);g.useProgram(pr);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),g.STATIC_DRAW);g.enableVertexAttribArray(0);g.vertexAttribPointer(0,2,g.FLOAT,false,0,0);g.uniform1i(g.getUniformLocation(pr,'d'),1);
+return{c,g,cu:g.getUniformLocation(pr,'c'),mu:g.getUniformLocation(pr,'m')}}
+function tex(el,unit){const g=GL.g,t=g.createTexture();g.activeTexture(g.TEXTURE0+unit);g.bindTexture(g.TEXTURE_2D,t);for(const k of[g.TEXTURE_WRAP_S,g.TEXTURE_WRAP_T])g.texParameteri(g.TEXTURE_2D,k,g.CLAMP_TO_EDGE);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,el);return t}
+function depth(el,t){const d=deps.get(el);if(!d)return el;const g=GL.g,w=el.naturalWidth,h=el.naturalHeight,k=Math.max(W/w,H/h),q=t/len()*6.283;
+g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,d[0]);g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,d[1]);g.uniform2f(GL.cu,W/(w*k),H/(h*k));g.uniform2f(GL.mu,Math.sin(q)*.025,(1-Math.cos(q))*.008);g.drawArrays(g.TRIANGLES,0,3);return GL.c}
+$('d3').onclick=async()=>{const im=media.filter(m=>!m.play);if(!im.length)return msg('3D sirf photo par lagta hai.');
+try{msg('Depth model aa raha hai...');dep=dep||await(await lib()).pipeline('depth-estimation','onnx-community/depth-anything-v2-small');GL=GL||gl3();
+for(const m of im){const o=await dep(m.src),k=Math.min(1,2048/Math.max(m.naturalWidth,m.naturalHeight)),s=mk(m.naturalWidth*k|0,m.naturalHeight*k|0);s.getContext('2d').drawImage(m,0,0,s.width,s.height);deps.set(m,[tex(s,0),tex(o.depth.toCanvas(),1)])}msg('3D lag gaya.');draw(0)}catch(e){msg('3D nahi laga: '+e.message)}};
+$('auto').onclick=()=>{if(!media.length)return msg('Pehle photo do.');const c=mk(108,192),g=c.getContext('2d');g.scale(.1,.1);cover(g,media[0]);const d=g.getImageData(0,0,108,192).data,l=[];
+for(let y=20;y<170;y+=3)for(let x=4;x<104;x+=3){const i=(y*108+x)*4,v=d[i]+d[i+1]+d[i+2];l.push([v,x*10,y*10])}l.sort((a,b)=>b[0]-a[0]);
+const max=$('style').value=='follow'?6:45;spots=[];for(const[,x,y]of l){if(spots.length>=max)break;if(spots.every(q=>Math.hypot(q[0]-x,q[1]-y)>(max<10?220:70)))spots.push([x,y])}
+if(max<10)spots.sort((a,b)=>b[1]-a[1]);draw(0);msg('Andaaza laga diya; galat jagah par tap karke hatao.')};
+function stop(){cancelAnimationFrame(raf);try{src?.stop()}catch{}media.forEach(m=>m.pause?.())}
+async function play(){if(!buf||busy)return msg('Pehle gaana chuno.');stop();ac.resume();await snap();src=ac.createBufferSource();src.buffer=buf;src.connect(ac.destination);const t0=ac.currentTime;src.start(0,start,len());media.forEach(m=>{if(m.play){m.loop=true;m.currentTime=0;m.play()}});
+(function f(){const t=ac.currentTime-t0;if(t>=len())return stop();draw(t);raf=requestAnimationFrame(f)})()}
+$('play').onclick=play;$('stop').onclick=stop;
+let tapping=false;rows();$('tap').onclick=()=>{if(!buf||!$('lyr').value.trim())return msg('Pehle gaana aur lyrics do.');if(!tapping){tapping=true;times=[];play().then(()=>t0tap=ac.currentTime);$('tap').textContent='Line shuru hui: tap';return}
+times.push(ac.currentTime-t0tap);if(times.length>=$('lyr').value.split('\n').filter(s=>s.trim()).length){tapping=false;$('tap').textContent='Lyrics tap-sync karo';msg('Lyrics sync ho gaye.')}};let t0tap=0;
+
+const seek=(v,t)=>new Promise(ok=>{const x=t%Math.max(.1,v.duration-.05);if(Math.abs(v.currentTime-x)<.001)return ok();v.onseeked=ok;v.currentTime=x});
+$('go').onclick=async()=>{if(!buf||!media.length)return msg('Gaana aur photo/clip dono chahiye.');if(!window.VideoEncoder||!window.Mp4Muxer)return msg('Export ke liye latest Chrome aur internet chahiye.');
+stop();busy=true;$('go').disabled=true;
+try{await snap();const rate=48000,n=Math.min(len(),buf.duration-start),o=new OfflineAudioContext(2,Math.floor(n*rate),rate),s=o.createBufferSource();s.buffer=buf;s.connect(o.destination);s.start(0,start);const a=await o.startRendering();
+let codec='mp4a.40.2',kind='aac';if(!(await AudioEncoder.isConfigSupported({codec,sampleRate:rate,numberOfChannels:2,bitrate:256000})).supported){codec='opus';kind='opus'}
+const mx=new Mp4Muxer.Muxer({target:new Mp4Muxer.ArrayBufferTarget(),video:{codec:'avc',width:W,height:H},audio:{codec:kind,sampleRate:rate,numberOfChannels:2},fastStart:'in-memory'});
+let err;const fail=e=>err=e;
+const ve=new VideoEncoder({output:(c,m)=>mx.addVideoChunk(c,m),error:fail});ve.configure({codec:'avc1.640028',width:W,height:H,bitrate:10e6,framerate:FPS});
+const ae=new AudioEncoder({output:(c,m)=>mx.addAudioChunk(c,m),error:fail});ae.configure({codec,sampleRate:rate,numberOfChannels:2,bitrate:256000});
+for(let i=0;i<a.length;i+=4800){const f=Math.min(4800,a.length-i),d=new Float32Array(f*2);d.set(a.getChannelData(0).subarray(i,i+f));d.set(a.getChannelData(1).subarray(i,i+f),f);const ad=new AudioData({format:'f32-planar',sampleRate:rate,numberOfFrames:f,numberOfChannels:2,timestamp:i/rate*1e6,data:d});ae.encode(ad);ad.close()}
+for(let i=0;i<Math.floor(n*FPS);i++){if(err)throw err;const t=i/FPS;for(const m of media)if(m.play)await seek(m,t);draw(t);const f=new VideoFrame(view,{timestamp:i*1e6/FPS,duration:1e6/FPS});ve.encode(f,{keyFrame:i%60==0});f.close();while(ve.encodeQueueSize>5)await new Promise(r=>setTimeout(r,5));if(i%15==0)msg('Ban raha hai: '+Math.round(i/(n*FPS)*100)+'%')}
+await ve.flush();await ae.flush();if(err)throw err;mx.finalize();
+const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([mx.target.buffer],{type:'video/mp4'}));l.download='tapehouse-'+$('style').value+'-'+$('hook').value+'.mp4';l.textContent='Save: '+l.download;l.style.display='block';$('out').append(l);msg('Ban gayi. Neeche se save karo.');l.style.color='#f0a23c';
+if(kind=='opus')l.after(' (Is browser mein AAC nahi tha; upload se pehle sound check karo.)')}
+catch(e){msg('Export fail hua: '+e.message+'. Laptop Chrome par try karo.')}
+busy=false;$('go').disabled=false};
+$('go3').onclick=async()=>{for(const h of 'ABC'){$('hook').value=h;await $('go').onclick()}};
+ui();
+</script></body></html>
